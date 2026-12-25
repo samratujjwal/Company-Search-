@@ -94,10 +94,24 @@ describe('searchCompanies', () => {
     expect(suggestions).toEqual([]);
   });
 
-  it('returns no results and up to five suggestions for gibberish', () => {
+  it('returns no results and no suggestions for gibberish', () => {
     const { results, suggestions } = searchCompanies(dummyCompanies, 'zzzzqq');
     expect(results).toEqual([]);
-    expect(suggestions).toHaveLength(5);
+    expect(suggestions).toEqual([]);
+  });
+
+  it('suggests close companies when one query word matches nothing', () => {
+    const { results, suggestions } = searchCompanies(
+      dummyCompanies,
+      'kaveri banana',
+    );
+    expect(results).toEqual([]);
+    expect(
+      suggestions.map((suggestion) => suggestion.company.name).sort(),
+    ).toEqual([
+      'Kaveri Solar Energy Private Limited',
+      'Kaveri Solar Private Limited',
+    ]);
   });
 
   it('ignores extra spaces, capitals and punctuation', () => {

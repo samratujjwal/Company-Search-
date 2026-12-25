@@ -81,6 +81,9 @@ export default function App() {
     .join(' · ');
   const filtersNarrowedToNone = filtersActive && unfilteredResults.length > 0;
   const shownKey = JSON.stringify([query, stateFilter, statusFilter]);
+  if (shown.key !== shownKey) {
+    setShown({ key: shownKey, count: PAGE_SIZE });
+  }
   const visibleCount = shown.key === shownKey ? shown.count : PAGE_SIZE;
   const visibleResults = results.slice(0, visibleCount);
 

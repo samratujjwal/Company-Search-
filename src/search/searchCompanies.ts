@@ -177,6 +177,16 @@ function suggestionFor(company: Company, queryWords: string[]): SearchResult {
   return { company, score: -nameDistance, matchedOn: 'name' };
 }
 
+function isSuggested(company: Company, queryWords: string[]): boolean {
+  const words = [
+    ...normalizeText(company.name).split(' '),
+    ...(company.oldName !== null ? normalizeText(company.oldName).split(' ') : []),
+  ].filter((word) => word !== '');
+  return queryWords.some((queryWord) =>
+    words.some((word) => editDistance(queryWord, word) <= 2),
+  );
+}
+
 export function searchCompanies(companies: Company[], query: string): SearchOutcome {
   const normalizedQuery = normalizeText(query);
   if (normalizedQuery === '') {
@@ -198,6 +208,7 @@ export function searchCompanies(companies: Company[], query: string): SearchOutc
     .sort(compareResults);
   if (results.length > 0) return { results, suggestions: [] };
   const suggestions = companies
+    .filter((company) => isSuggested(company, queryWords))
     .map((company) => suggestionFor(company, queryWords))
     .sort(compareResults)
     .slice(0, 5);
