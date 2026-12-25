@@ -2,7 +2,7 @@
 
 A search page over 600 Indian companies. It finds the right company even when the name is typed differently from how it is registered.
 
-Live: [LIVE_URL]
+Live: https://company-search-sandy.vercel.app/
 
 Built as a take-home project for FileSure.
 
