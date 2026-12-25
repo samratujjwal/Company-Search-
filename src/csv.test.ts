@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCsv } from './csv';
+import { buildCsv, parseCsv } from './csv';
 import type { Company } from './data/company';
 
 const company: Company = {
@@ -48,5 +48,25 @@ describe('buildCsv', () => {
     expect(buildCsv([])).toBe(
       'company_number,name,old_name,state,status,incorporated,paid_up_capital_inr\n',
     );
+  });
+});
+
+describe('parseCsv', () => {
+  it('parses a quoted field containing a comma and an escaped quote', () => {
+    expect(parseCsv('a,"Acme, ""Best"" Limited",c\n')).toEqual([
+      ['a', 'Acme, "Best" Limited', 'c'],
+    ]);
+  });
+
+  it('handles CRLF, a UTF-8 BOM and a blank line at the end', () => {
+    expect(parseCsv('\uFEFFa,b\r\n1,2\r\n\r\n')).toEqual([
+      ['a', 'b'],
+      ['1', '2'],
+      [''],
+    ]);
+  });
+
+  it('keeps a newline inside a quoted field', () => {
+    expect(parseCsv('a,"Acme\nLimited"\n')).toEqual([['a', 'Acme\nLimited']]);
   });
 });

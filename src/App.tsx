@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import CompanyCard from './components/CompanyCard';
 import { buildCsv } from './csv';
-import { dummyCompanies } from './data/dummyCompanies';
+import type { Company } from './data/company';
+import { loadCompanies } from './data/loadCompanies';
 import { filterCompanies } from './search/filterCompanies';
 import { normalizeText } from './search/normalize';
 import { searchCompanies } from './search/searchCompanies';
@@ -23,8 +24,10 @@ function countOptions(values: string[]): FilterOption[] {
     .sort((a, b) => a.value.localeCompare(b.value));
 }
 
-const statusOptions = countOptions(dummyCompanies.map((company) => company.status));
-const stateOptions = countOptions(dummyCompanies.map((company) => company.state));
+type LoadState =
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'loaded'; companies: Company[] };
 
 function initialParam(name: string): string | null {
   return new URLSearchParams(window.location.search).get(name);
@@ -40,52 +43,104 @@ function validOption(value: string | null, options: FilterOption[]): string | nu
 export default function App() {
   const [query, setQuery] = useState(() => initialParam('q') ?? '');
   const [stateFilter, setStateFilter] = useState<string | null>(() =>
-    validOption(initialParam('state'), stateOptions),
+    initialParam('state'),
   );
   const [statusFilter, setStatusFilter] = useState<string | null>(() =>
-    validOption(initialParam('status'), statusOptions),
+    initialParam('status'),
   );
+  const [loadState, setLoadState] = useState<LoadState>({ kind: 'loading' });
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [shown, setShown] = useState({ key: '', count: PAGE_SIZE });
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const companies = loadState.kind === 'loaded' ? loadState.companies : [];
+  const isLoaded = loadState.kind === 'loaded';
+  const statusOptions = countOptions(companies.map((company) => company.status));
+  const stateOptions = countOptions(companies.map((company) => company.state));
+  const effectiveStateFilter = isLoaded
+    ? validOption(stateFilter, stateOptions)
+    : stateFilter;
+  const effectiveStatusFilter = isLoaded
+    ? validOption(statusFilter, statusOptions)
+    : statusFilter;
+
   useEffect(() => {
-    if (window.matchMedia('(pointer: fine) and (min-width: 768px)').matches) {
+    let cancelled = false;
+    loadCompanies()
+      .then((loaded) => {
+        if (!cancelled) {
+          setLoadState({ kind: 'loaded', companies: loaded });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setLoadState({
+            kind: 'error',
+            message:
+              error instanceof Error
+                ? error.message
+                : 'An unknown error occurred.',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadAttempt]);
+
+  useEffect(() => {
+    if (
+      isLoaded &&
+      window.matchMedia('(pointer: fine) and (min-width: 768px)').matches
+    ) {
       inputRef.current?.focus();
     }
-  }, []);
+  }, [isLoaded]);
 
   useEffect(() => {
     const params = new URLSearchParams();
     if (query !== '') params.set('q', query);
-    if (stateFilter !== null) params.set('state', stateFilter);
-    if (statusFilter !== null) params.set('status', statusFilter);
+    if (effectiveStateFilter !== null) params.set('state', effectiveStateFilter);
+    if (effectiveStatusFilter !== null) {
+      params.set('status', effectiveStatusFilter);
+    }
     const search = params.toString();
     const url = `${window.location.pathname}${search === '' ? '' : `?${search}`}${window.location.hash}`;
     window.history.replaceState(null, '', url);
-  }, [query, stateFilter, statusFilter]);
+  }, [query, effectiveStateFilter, effectiveStatusFilter]);
 
   const trimmedQuery = query.trim();
   const isSearching = normalizeText(query) !== '';
   const showPunctuationHint = !isSearching && trimmedQuery !== '';
   const { results: unfilteredResults, suggestions } = searchCompanies(
-    dummyCompanies,
+    companies,
     isSearching ? query : '',
   );
   const results = filterCompanies(unfilteredResults, {
-    state: stateFilter,
-    status: statusFilter,
+    state: effectiveStateFilter,
+    status: effectiveStatusFilter,
   });
-  const filtersActive = stateFilter !== null || statusFilter !== null;
-  const filterDescription = [stateFilter, statusFilter]
+  const filtersActive =
+    effectiveStateFilter !== null || effectiveStatusFilter !== null;
+  const filterDescription = [effectiveStateFilter, effectiveStatusFilter]
     .filter((value): value is string => value !== null)
     .join(' · ');
   const filtersNarrowedToNone = filtersActive && unfilteredResults.length > 0;
-  const shownKey = JSON.stringify([query, stateFilter, statusFilter]);
+  const shownKey = JSON.stringify([
+    query,
+    effectiveStateFilter,
+    effectiveStatusFilter,
+  ]);
   if (shown.key !== shownKey) {
     setShown({ key: shownKey, count: PAGE_SIZE });
   }
   const visibleCount = shown.key === shownKey ? shown.count : PAGE_SIZE;
   const visibleResults = results.slice(0, visibleCount);
+
+  function retryLoad() {
+    setLoadState({ kind: 'loading' });
+    setLoadAttempt((attempt) => attempt + 1);
+  }
 
   function clearQuery() {
     setQuery('');
@@ -157,7 +212,10 @@ export default function App() {
               value={query}
               placeholder="Try a name, former name or company number"
               autoComplete="off"
-              aria-describedby={showPunctuationHint ? 'search-hint' : undefined}
+              disabled={!isLoaded}
+              aria-describedby={
+                isLoaded && showPunctuationHint ? 'search-hint' : undefined
+              }
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Escape' && query !== '') {
@@ -166,7 +224,7 @@ export default function App() {
                 }
               }}
             />
-            {query !== '' && (
+            {isLoaded && query !== '' && (
               <button
                 type="button"
                 className="clear-button"
@@ -177,210 +235,185 @@ export default function App() {
               </button>
             )}
           </div>
-          {showPunctuationHint && (
+          {isLoaded && showPunctuationHint && (
             <p className="search-hint" id="search-hint">
               Type a company name, former name or company number
             </p>
           )}
         </div>
-        <div className="filters">
-          <div className="filter-group filter-group-status">
-            <span className="filter-label" id="status-filter-label">
-              Status
-            </span>
-            <div
-              className="chip-row"
-              role="group"
-              aria-labelledby="status-filter-label"
-            >
-              <button
-                type="button"
-                className={
-                  statusFilter === null ? 'chip chip-selected' : 'chip'
-                }
-                aria-pressed={statusFilter === null}
-                onClick={() => setStatusFilter(null)}
-              >
-                All ({dummyCompanies.length})
-              </button>
-              {statusOptions.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className={
-                    statusFilter === option.value ? 'chip chip-selected' : 'chip'
-                  }
-                  aria-pressed={statusFilter === option.value}
-                  onClick={() => setStatusFilter(option.value)}
-                >
-                  {option.value} ({option.count})
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="filter-group filter-group-state">
-            <label className="filter-label" htmlFor="state-filter">
-              State
-            </label>
-            <select
-              id="state-filter"
-              className="state-select"
-              value={stateFilter ?? ''}
-              onChange={(event) =>
-                setStateFilter(event.target.value === '' ? null : event.target.value)
-              }
-            >
-              <option value="">All states</option>
-              {stateOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.value} ({option.count})
-                </option>
-              ))}
-            </select>
-          </div>
-          {filtersActive && (
+        {loadState.kind === 'loading' ? (
+          <p className="load-status" aria-live="polite">
+            Loading companies…
+          </p>
+        ) : loadState.kind === 'error' ? (
+          <section className="no-results">
+            <h2 className="no-results-heading">
+              Could not load the company list.
+            </h2>
+            <p className="no-results-hint">{loadState.message}</p>
             <button
               type="button"
-              className="secondary-button"
-              onClick={clearFilters}
+              className="secondary-button no-results-action"
+              onClick={retryLoad}
             >
-              Clear filters
+              Retry
             </button>
-          )}
-        </div>
-        <div className="results-row">
-          <p className="results-header" aria-live="polite">
-            {isSearching ? (
-              <>
-                <span>
-                  {results.length} {results.length === 1 ? 'result' : 'results'}{' '}
-                  for &lsquo;
-                </span>
-                <span className="query-text">{trimmedQuery}</span>
-                <span className="header-suffix">
-                  &rsquo;
-                  {filterDescription !== '' && ` · ${filterDescription}`}
-                </span>
-              </>
-            ) : filtersActive ? (
-              <span className="header-suffix">
-                {results.length}{' '}
-                {results.length === 1 ? 'company' : 'companies'} ·{' '}
-                {filterDescription}
-              </span>
-            ) : (
-              <>
-                <span>All companies</span>
-                <span className="results-count">
-                  {results.length}{' '}
-                  {results.length === 1 ? 'company' : 'companies'}
-                </span>
-              </>
-            )}
-          </p>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={results.length === 0}
-            onClick={downloadCsv}
-          >
-            Download CSV ({results.length})
-          </button>
-        </div>
-        <p className="download-helper">
-          Downloads the companies matching your search and filters.
-        </p>
-        {results.length > 0 ? (
+          </section>
+        ) : (
           <>
-            <ul className="results-list">
-              {visibleResults.map((result) => (
-                <li key={result.company.companyNumber}>
-                  <CompanyCard result={result} />
-                </li>
-              ))}
-            </ul>
-            {results.length > visibleCount && (
-              <div className="show-more-row">
+            <div className="filters">
+              <div className="filter-group filter-group-status">
+                <span className="filter-label" id="status-filter-label">
+                  Status
+                </span>
+                <div
+                  className="chip-row"
+                  role="group"
+                  aria-labelledby="status-filter-label"
+                >
+                  <button
+                    type="button"
+                    className={
+                      effectiveStatusFilter === null ? 'chip chip-selected' : 'chip'
+                    }
+                    aria-pressed={effectiveStatusFilter === null}
+                    onClick={() => setStatusFilter(null)}
+                  >
+                    All ({companies.length})
+                  </button>
+                  {statusOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={
+                        effectiveStatusFilter === option.value ? 'chip chip-selected' : 'chip'
+                      }
+                      aria-pressed={effectiveStatusFilter === option.value}
+                      onClick={() => setStatusFilter(option.value)}
+                    >
+                      {option.value} ({option.count})
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="filter-group filter-group-state">
+                <label className="filter-label" htmlFor="state-filter">
+                  State
+                </label>
+                <select
+                  id="state-filter"
+                  className="state-select"
+                  value={effectiveStateFilter ?? ''}
+                  onChange={(event) =>
+                    setStateFilter(event.target.value === '' ? null : event.target.value)
+                  }
+                >
+                  <option value="">All states</option>
+                  {stateOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.value} ({option.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {filtersActive && (
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() =>
-                    setShown({ key: shownKey, count: visibleCount + PAGE_SIZE })
-                  }
-                >
-                  Show more
-                </button>
-                <span className="show-more-count">
-                  Showing {visibleResults.length} of {results.length}
-                </span>
-              </div>
-            )}
-          </>
-        ) : (
-          <section className="no-results">
-            {filtersNarrowedToNone ? (
-              <>
-                <h2 className="no-results-heading">
-                  No results with these filters
-                </h2>
-                <p className="no-results-hint">
-                  {isSearching ? (
-                    <>
-                      {unfilteredResults.length}{' '}
-                      {unfilteredResults.length === 1 ? 'result' : 'results'}{' '}
-                      for &lsquo;{trimmedQuery}&rsquo; before filters (
-                      {filterDescription}). Clear the filters to see them.
-                    </>
-                  ) : (
-                    <>
-                      No companies match {filterDescription}. Clear the filters
-                      to see all companies.
-                    </>
-                  )}
-                </p>
-                <button
-                  type="button"
-                  className="secondary-button no-results-action"
                   onClick={clearFilters}
                 >
                   Clear filters
                 </button>
-              </>
-            ) : (
+              )}
+            </div>
+            <div className="results-row">
+              <p className="results-header" aria-live="polite">
+                {isSearching ? (
+                  <>
+                    <span>
+                      {results.length} {results.length === 1 ? 'result' : 'results'}{' '}
+                      for &lsquo;
+                    </span>
+                    <span className="query-text">{trimmedQuery}</span>
+                    <span className="header-suffix">
+                      &rsquo;
+                      {filterDescription !== '' && ` · ${filterDescription}`}
+                    </span>
+                  </>
+                ) : filtersActive ? (
+                  <span className="header-suffix">
+                    {results.length}{' '}
+                    {results.length === 1 ? 'company' : 'companies'} ·{' '}
+                    {filterDescription}
+                  </span>
+                ) : (
+                  <span>
+                    {results.length}{' '}
+                    {results.length === 1 ? 'company' : 'companies'}
+                  </span>
+                )}
+              </p>
+              <div className="download-block">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={results.length === 0}
+                  onClick={downloadCsv}
+                >
+                  Download CSV ({results.length})
+                </button>
+                <p className="download-helper">
+                  Downloads the companies matching your search and filters.
+                </p>
+              </div>
+            </div>
+            {results.length > 0 ? (
               <>
-                <h2 className="no-results-heading">
-                  <span>No company matches &lsquo;</span>
-                  <span className="query-text">{trimmedQuery}</span>
-                  <span>&rsquo;</span>
-                </h2>
-                {suggestions.length > 0 && (
-                  <div className="suggestions">
-                    <p className="suggestions-label">Did you mean:</p>
-                    <ul className="suggestions-list">
-                      {suggestions.map((suggestion) => (
-                        <li key={suggestion.company.companyNumber}>
-                          <button
-                            type="button"
-                            className="suggestion-button"
-                            onClick={() =>
-                              selectSuggestion(suggestion.company.name)
-                            }
-                          >
-                            {suggestion.company.name}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                <ul className="results-list">
+                  {visibleResults.map((result) => (
+                    <li key={result.company.companyNumber}>
+                      <CompanyCard result={result} />
+                    </li>
+                  ))}
+                </ul>
+                {results.length > visibleCount && (
+                  <div className="show-more-row">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() =>
+                        setShown({ key: shownKey, count: visibleCount + PAGE_SIZE })
+                      }
+                    >
+                      Show more
+                    </button>
+                    <span className="show-more-count">
+                      Showing {visibleResults.length} of {results.length}
+                    </span>
                   </div>
                 )}
-                <p className="no-results-hint">
-                  Check the spelling, or try the former name or the company
-                  number.
-                </p>
-                {filtersActive && (
+              </>
+            ) : (
+              <section className="no-results">
+                {filtersNarrowedToNone ? (
                   <>
-                    <p className="no-results-hint no-results-filter-note">
-                      Your filters ({filterDescription}) are also active.
+                    <h2 className="no-results-heading">
+                      No results with these filters
+                    </h2>
+                    <p className="no-results-hint">
+                      {isSearching ? (
+                        <>
+                          {unfilteredResults.length}{' '}
+                          {unfilteredResults.length === 1 ? 'result' : 'results'}{' '}
+                          for &lsquo;{trimmedQuery}&rsquo; before filters (
+                          {filterDescription}). Clear the filters to see them.
+                        </>
+                      ) : (
+                        <>
+                          No companies match {filterDescription}. Clear the filters
+                          to see all companies.
+                        </>
+                      )}
                     </p>
                     <button
                       type="button"
@@ -390,10 +423,56 @@ export default function App() {
                       Clear filters
                     </button>
                   </>
+                ) : (
+                  <>
+                    <h2 className="no-results-heading">
+                      <span>No company matches &lsquo;</span>
+                      <span className="query-text">{trimmedQuery}</span>
+                      <span>&rsquo;</span>
+                    </h2>
+                    {suggestions.length > 0 && (
+                      <div className="suggestions">
+                        <p className="suggestions-label">Did you mean:</p>
+                        <ul className="suggestions-list">
+                          {suggestions.map((suggestion) => (
+                            <li key={suggestion.company.companyNumber}>
+                              <button
+                                type="button"
+                                className="suggestion-button"
+                                onClick={() =>
+                                  selectSuggestion(suggestion.company.name)
+                                }
+                              >
+                                {suggestion.company.name}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <p className="no-results-hint">
+                      Check the spelling, or try the former name or the company
+                      number.
+                    </p>
+                    {filtersActive && (
+                      <>
+                        <p className="no-results-hint no-results-filter-note">
+                          Your filters ({filterDescription}) are also active.
+                        </p>
+                        <button
+                          type="button"
+                          className="secondary-button no-results-action"
+                          onClick={clearFilters}
+                        >
+                          Clear filters
+                        </button>
+                      </>
+                    )}
+                  </>
                 )}
-              </>
+              </section>
             )}
-          </section>
+          </>
         )}
       </main>
     </div>

@@ -67,10 +67,69 @@ describe('searchCompanies', () => {
     expect(results[0].matchedOn).toBe('companyNumber');
   });
 
-  it('finds a company by exact number ignoring case, spaces and hyphens', () => {
-    const { results } = searchCompanies(dummyCompanies, 'u63000-dl2020 llp000004');
+  it('finds a company by exact number ignoring case and hyphens', () => {
+    const { results } = searchCompanies(dummyCompanies, 'u63000-dl2020llp000004');
     expect(results[0].company.name).toBe('Bluepeak Logistics LLP');
     expect(results[0].matchedOn).toBe('companyNumber');
+  });
+
+  it('finds companies by the first two or three characters of the number', () => {
+    const { results } = searchCompanies(dummyCompanies, 'U6');
+    expect(results.map((result) => result.company.companyNumber).sort()).toEqual([
+      'U63000DL2020LLP000004',
+      'U63000HR2018PTC000005',
+    ]);
+    expect(results.every((result) => result.matchedOn === 'companyNumber')).toBe(true);
+    expect(names('U63').sort()).toEqual([
+      'Bluepeak Logistics LLP',
+      'Bluepeak Logistix Private Limited',
+    ]);
+  });
+
+  it('does not match a two-character query inside a number away from the start', () => {
+    const { results } = searchCompanies(dummyCompanies, '16');
+    expect(results.filter((result) => result.matchedOn === 'companyNumber')).toEqual([]);
+  });
+
+  it('ranks a number prefix above a number containing the query', () => {
+    const synthetic = [
+      {
+        companyNumber: 'XXU01100AA2000PTC000002',
+        name: 'Contains Example Limited',
+        oldName: null,
+        state: 'Delhi',
+        status: 'Active',
+        incorporatedOn: '2000-01-01',
+        paidUpCapitalInr: 100000,
+      },
+      {
+        companyNumber: 'U01100AA2000PTC000001',
+        name: 'Prefix Example Limited',
+        oldName: null,
+        state: 'Delhi',
+        status: 'Active',
+        incorporatedOn: '2000-01-01',
+        paidUpCapitalInr: 100000,
+      },
+    ];
+    const { results } = searchCompanies(synthetic, 'U011');
+    expect(results.map((result) => result.company.name)).toEqual([
+      'Prefix Example Limited',
+      'Contains Example Limited',
+    ]);
+    expect(results.every((result) => result.matchedOn === 'companyNumber')).toBe(true);
+    expect(results[0].score).toBeGreaterThan(results[1].score);
+  });
+
+  it('never matches a number for a single character', () => {
+    const { results } = searchCompanies(dummyCompanies, 'U');
+    expect(results.length).toBeGreaterThan(0);
+    expect(results.every((result) => result.matchedOn !== 'companyNumber')).toBe(true);
+  });
+
+  it('never matches a number for a query with spaces', () => {
+    const { results } = searchCompanies(dummyCompanies, 'aaranya 2016');
+    expect(results.every((result) => result.matchedOn !== 'companyNumber')).toBe(true);
   });
 
   it('finds a company by merged words', () => {

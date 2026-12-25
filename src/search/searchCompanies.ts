@@ -22,7 +22,8 @@ interface FieldScores {
 }
 
 const EXACT_NUMBER_SCORE = 1000;
-const PARTIAL_NUMBER_SCORE = 900;
+const PREFIX_NUMBER_SCORE = 900;
+const CONTAINS_NUMBER_SCORE = 850;
 
 const NAME_SCORES: FieldScores = {
   exact: 800,
@@ -106,7 +107,10 @@ function numberScore(company: Company, queryNumber: string | null): number | nul
   if (queryNumber === null) return null;
   const companyNumber = company.companyNumber.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (companyNumber === queryNumber) return EXACT_NUMBER_SCORE;
-  if (companyNumber.includes(queryNumber)) return PARTIAL_NUMBER_SCORE;
+  if (companyNumber.startsWith(queryNumber)) return PREFIX_NUMBER_SCORE;
+  if (queryNumber.length >= 4 && companyNumber.includes(queryNumber)) {
+    return CONTAINS_NUMBER_SCORE;
+  }
   return null;
 }
 
@@ -197,9 +201,12 @@ export function searchCompanies(companies: Company[], query: string): SearchOutc
   }
   const queryWords = normalizedQuery.split(' ');
   const mergedQuery = queryWords.join('');
-  const alphanumeric = query.replace(/[^a-zA-Z0-9]/g, '');
+  const trimmedQuery = query.trim();
+  const alphanumeric = trimmedQuery.replace(/[^a-zA-Z0-9]/g, '');
   const queryNumber =
-    alphanumeric.length >= 4 && /[0-9]/.test(alphanumeric)
+    !/\s/.test(trimmedQuery) &&
+    alphanumeric.length >= 2 &&
+    /[0-9]/.test(alphanumeric)
       ? alphanumeric.toUpperCase()
       : null;
   const results = companies
